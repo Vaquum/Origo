@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict, cast
 from origo.sources.contracts import Client, RevisionedSourceSpec, RolloutStage, Row, identifier
 from origo.sources.profiles.market_state import BASE_TIME_US, CUBE_START
 from origo.sources.registry import SOURCE_REGISTRY
+from origo.sources.storage import SourceStore
 
 if TYPE_CHECKING:
     from origo.law_catalog import GateEvaluation, ProjectionObservation, ProjectionStatus
@@ -226,14 +227,16 @@ def _proofs(query: _Queries, database: str, source: str, build: str,
 
 
 def _edge(query: _Queries, database: str, source: str, now: datetime) -> list[Row]:
+    spec = next(spec for spec in SOURCE_REGISTRY if spec.key == source)
+    current = SourceStore(query.client, database, spec).current_partitions_select(source)
     return query(f"""WITH current AS (
-            SELECT * FROM {database}.source_current_partitions WHERE source_key=%(source)s
+            {current}
         ), edge AS (SELECT max(partition_end) AS reader_end FROM current)
         SELECT c.partition_key, c.provisional, c.revision, c.build_id, edge.reader_end,
             least(toStartOfMinute(edge.reader_end), toStartOfMinute(toDateTime(%(now)s, 'UTC'))) - INTERVAL 1 MINUTE AS minute
         FROM current c CROSS JOIN edge
         WHERE c.partition_start <= minute AND c.partition_end >= minute + INTERVAL 1 MINUTE""",
-        {'source': source, 'now': now})
+        {'now': now})
 
 
 def _r1(query: _Queries, database: str, spec: RevisionedSourceSpec, now: datetime,

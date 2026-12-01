@@ -1,3 +1,7 @@
+# v3.34.61
+
+- Filter monitor reader selection to its source before expanding current partition history. Preserve the existing reader policies and query limits, and retain live capture/ingestion containers during this monitor-only deployment.
+
 # v3.34.60
 
 - Upgrade Polars from 1.44.2 to 2.1.0. Binance daily-archive parsing drops the two-thread CSV cap that Polars 2 removed; it is faster without using more CPU per archive. The Arrow store reads its newest `ts` without a memory map, which Polars 2 also removed.

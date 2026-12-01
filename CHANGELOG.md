@@ -1,3 +1,7 @@
+# v3.34.62
+
+- Keep transient SQLite BUSY/LOCKED failures retryable instead of permanently quarantining perpetual capture. Preserve the underlying exception when a genuine spool fault requires quarantine.
+
 # v3.34.60
 
 - Upgrade Polars from 1.44.2 to 2.1.0. Binance daily-archive parsing drops the two-thread CSV cap that Polars 2 removed; it is faster without using more CPU per archive. The Arrow store reads its newest `ts` without a memory map, which Polars 2 also removed.

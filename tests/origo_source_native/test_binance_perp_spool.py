@@ -9,6 +9,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
@@ -127,12 +128,12 @@ def test_bounds_and_cleanup_preserve_unacknowledged_data(tmp_path: Path, respons
     spool.cleanup_spool(tmp_path)
     still = spool.read_spooled_revision(tmp_path, _partition())
     assert still is not None and still.content_hash == revision.content_hash
-    with sqlite3.connect(tmp_path / 'capture.sqlite3') as connection:
+    with closing(sqlite3.connect(tmp_path / 'capture.sqlite3')) as connection:
         before = connection.execute('SELECT count(*) FROM trades').fetchone()[0]
     day = Partition('2026-09-21', datetime(2026, 9, 21, tzinfo=UTC), datetime(2026, 9, 22, tzinfo=UTC))
     spool.acknowledge_spooled_revision(tmp_path, day)
     spool.acknowledge_spooled_revision(tmp_path, day)
-    with sqlite3.connect(tmp_path / 'capture.sqlite3') as connection:
+    with closing(sqlite3.connect(tmp_path / 'capture.sqlite3')) as connection:
         after = connection.execute('SELECT count(*) FROM trades').fetchone()[0]
     assert 0 < after < before
     durable = spool.capture_state(tmp_path)
@@ -160,6 +161,21 @@ def test_bounds_and_cleanup_preserve_unacknowledged_data(tmp_path: Path, respons
     finally:
         writer.rollback()
         writer.close()
+    before_contention = spool.classify_spooled_partition(tmp_path, _partition())
+    # Deliberate lock fault: an exclusive SQLite reader outage must remain retryable.
+    writer = sqlite3.connect(tmp_path / 'capture.sqlite3')
+    try:
+        writer.execute('PRAGMA journal_mode=DELETE')
+        writer.execute('BEGIN EXCLUSIVE')
+        with pytest.raises(SourceError) as read_error:
+            spool.classify_spooled_partition(tmp_path, _partition())
+        assert isinstance(read_error.value.__cause__, sqlite3.OperationalError)
+        assert read_error.value.__cause__.sqlite_errorcode == sqlite3.SQLITE_BUSY
+        assert not (tmp_path / 'quarantine.json').exists()
+    finally:
+        writer.rollback()
+        writer.close()
+    assert spool.classify_spooled_partition(tmp_path, _partition()) == before_contention
     spool.cleanup_spool(tmp_path)
     with spool._database(tmp_path, 'capture') as connection:
         assert connection.execute('SELECT * FROM trades ORDER BY id').fetchall() == retained

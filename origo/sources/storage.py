@@ -359,6 +359,7 @@ class SourceStore:
     def current_partitions_select(
         self, source_key: str | None = None, *, source_keys: tuple[str, ...] | None = None,
     ) -> str:
+        """Apply source membership before the shared reader's coverage windows."""
         from .registry import SOURCE_REGISTRY
 
         policies = {source.key: source.read_policy for source in SOURCE_REGISTRY}

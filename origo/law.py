@@ -226,8 +226,9 @@ def _proofs(query: _Queries, database: str, source: str, build: str,
     return [_Proof.read(row, source) for row in rows]
 
 
-def _edge(query: _Queries, database: str, spec: RevisionedSourceSpec, now: datetime) -> list[Row]:
-    current = SourceStore(query.client, database, spec).current_partitions_select(spec.key)
+def _edge(query: _Queries, database: str, source: str, now: datetime) -> list[Row]:
+    spec = next(spec for spec in SOURCE_REGISTRY if spec.key == source)
+    current = SourceStore(query.client, database, spec).current_partitions_select(source)
     return query(f"""WITH current AS (
             {current}
         ), edge AS (SELECT max(partition_end) AS reader_end FROM current)
@@ -607,7 +608,7 @@ def _trade(query: _Queries, database: str, spec: RevisionedSourceSpec, now: date
             or provisional - expected_provisional - {key for key in optional if key.endswith('_latest')}):
         names: tuple[LawPredicate, ...] = ('R1', 'C1', 'C2', 'M1', 'M2') if cube else ('R1', 'C1', 'C2')
         return {'source_key': spec.key, 'predicates': {name: _result('UNKNOWN', 'profile_mismatch') for name in names}}, []
-    edges = _edge(query, database, spec, now)
+    edges = _edge(query, database, spec.key, now)
     tail_start = now.replace(second=0, microsecond=0) - timedelta(days=1) if grid else None
     proofs = _proofs(query, database, spec.key, str(edges[0][3]) if len(edges) == 1 else '', tail_start)
     def observed(call: Callable[[], PredicateReport]) -> PredicateReport:

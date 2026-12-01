@@ -388,7 +388,7 @@ def _quarantine(root: Path, error: SourceError) -> None:
             output.flush()
             os.fsync(output.fileno())
         _sync_directory(root)
-        _LOG.error('perp_spool_quarantined code=%s', error.code)
+        _LOG.exception('perp_spool_quarantined code=%s', error.code)
 
 
 def _partition(partition: Partition) -> tuple[int, int]:
@@ -418,6 +418,10 @@ def _coverage(root: Path, partition: Partition) -> tuple[Literal['ready', 'pendi
     except SourceError as error:
         if error.code == 'CAPTURE_MISSING':
             return 'fallback', (), ()
+        cause = error.__cause__
+        if (isinstance(cause, sqlite3.OperationalError)
+                and cause.sqlite_errorcode & 255 in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}):
+            raise
         if error.code not in {'CAPTURE_SCHEMA', 'CAPTURE_STORAGE'}:
             raise
         _quarantine(root, error)

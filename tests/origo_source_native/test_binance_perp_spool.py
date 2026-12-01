@@ -160,6 +160,21 @@ def test_bounds_and_cleanup_preserve_unacknowledged_data(tmp_path: Path, respons
     finally:
         writer.rollback()
         writer.close()
+    before_contention = spool.classify_spooled_partition(tmp_path, _partition())
+    # Deliberate lock fault: an exclusive SQLite reader outage must remain retryable.
+    writer = sqlite3.connect(tmp_path / 'capture.sqlite3')
+    writer.execute('PRAGMA journal_mode=DELETE')
+    writer.execute('BEGIN EXCLUSIVE')
+    try:
+        with pytest.raises(SourceError) as read_error:
+            spool.classify_spooled_partition(tmp_path, _partition())
+        assert isinstance(read_error.value.__cause__, sqlite3.OperationalError)
+        assert read_error.value.__cause__.sqlite_errorcode == sqlite3.SQLITE_BUSY
+        assert not (tmp_path / 'quarantine.json').exists()
+    finally:
+        writer.rollback()
+        writer.close()
+    assert spool.classify_spooled_partition(tmp_path, _partition()) == before_contention
     spool.cleanup_spool(tmp_path)
     with spool._database(tmp_path, 'capture') as connection:
         assert connection.execute('SELECT * FROM trades ORDER BY id').fetchall() == retained

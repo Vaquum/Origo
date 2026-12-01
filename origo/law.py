@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict, cast
 from origo.sources.contracts import Client, RevisionedSourceSpec, RolloutStage, Row, identifier
 from origo.sources.profiles.market_state import BASE_TIME_US, CUBE_START
 from origo.sources.registry import SOURCE_REGISTRY
+from origo.sources.storage import SourceStore
 
 if TYPE_CHECKING:
     from origo.law_catalog import GateEvaluation, ProjectionObservation, ProjectionStatus
@@ -225,15 +226,16 @@ def _proofs(query: _Queries, database: str, source: str, build: str,
     return [_Proof.read(row, source) for row in rows]
 
 
-def _edge(query: _Queries, database: str, source: str, now: datetime) -> list[Row]:
+def _edge(query: _Queries, database: str, spec: RevisionedSourceSpec, now: datetime) -> list[Row]:
+    current = SourceStore(query.client, database, spec).current_partitions_select(spec.key)
     return query(f"""WITH current AS (
-            SELECT * FROM {database}.source_current_partitions WHERE source_key=%(source)s
+            {current}
         ), edge AS (SELECT max(partition_end) AS reader_end FROM current)
         SELECT c.partition_key, c.provisional, c.revision, c.build_id, edge.reader_end,
             least(toStartOfMinute(edge.reader_end), toStartOfMinute(toDateTime(%(now)s, 'UTC'))) - INTERVAL 1 MINUTE AS minute
         FROM current c CROSS JOIN edge
         WHERE c.partition_start <= minute AND c.partition_end >= minute + INTERVAL 1 MINUTE""",
-        {'source': source, 'now': now})
+        {'now': now})
 
 
 def _r1(query: _Queries, database: str, spec: RevisionedSourceSpec, now: datetime,
@@ -605,7 +607,7 @@ def _trade(query: _Queries, database: str, spec: RevisionedSourceSpec, now: date
             or provisional - expected_provisional - {key for key in optional if key.endswith('_latest')}):
         names: tuple[LawPredicate, ...] = ('R1', 'C1', 'C2', 'M1', 'M2') if cube else ('R1', 'C1', 'C2')
         return {'source_key': spec.key, 'predicates': {name: _result('UNKNOWN', 'profile_mismatch') for name in names}}, []
-    edges = _edge(query, database, spec.key, now)
+    edges = _edge(query, database, spec, now)
     tail_start = now.replace(second=0, microsecond=0) - timedelta(days=1) if grid else None
     proofs = _proofs(query, database, spec.key, str(edges[0][3]) if len(edges) == 1 else '', tail_start)
     def observed(call: Callable[[], PredicateReport]) -> PredicateReport:

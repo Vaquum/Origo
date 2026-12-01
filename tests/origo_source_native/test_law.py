@@ -415,6 +415,15 @@ def test_real_reader_queries_obey_cost_and_transport_bounds(law_case: LawCase,
             'initial_query_costs': costs, 'concurrent_query_costs': concurrent_costs,
             'caveat': 'Adjacent minutes have different row counts; these timings establish bounded overlap and successful ingestion, not a throughput ratio.',
         }, indent=2) + '\n')
+        # Deliberately cap aggregation below the three genuine spot partitions: an
+        # empty perpetual reader must not aggregate that unrelated source history.
+        monkeypatch.setitem(law.LAW_QUERY_SETTINGS, 'max_rows_to_group_by', 1)
+        empty = next(spec for spec in law.SOURCE_REGISTRY if spec.key == 'binance_perp_trades')
+        assert law._edge(law._Queries(law_case.client), 'origo', empty, START + timedelta(minutes=3)) == []
+        with pytest.raises(ServerException) as group_limit:
+            law._edge(law._Queries(law_case.client), 'origo', law_case.runtime.spec,
+                      START + timedelta(minutes=3))
+        assert group_limit.value.code == 158
         # Deadline exhaustion forbids every subsequent database call.
         monkeypatch.setattr(law, 'LAW_EVALUATION_TIMEOUT_SECONDS', 0)
         client.calls.clear()

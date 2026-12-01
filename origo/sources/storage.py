@@ -293,9 +293,9 @@ class SourceStore:
             GROUP BY source_key, partition_key, provisional""")
         self.execute(
             f"CREATE OR REPLACE VIEW {self.table('source_current_partitions')} AS "
-            + self._current_partitions_select()
+            + self.current_partitions_select()
         )
-        current = self._current_partitions_select(self.spec.key)
+        current = self.current_partitions_select(self.spec.key)
         self.execute(f"""CREATE TABLE IF NOT EXISTS {self.table('source_capacity_log')} (
             source_key String, volume_id String, working_set_bytes UInt64,
             dagster_run_id String, successful UInt8, measured_at DateTime64(6, 'UTC')
@@ -356,7 +356,7 @@ class SourceStore:
             settings={'max_table_size_to_drop': 0},
         )
 
-    def _current_partitions_select(
+    def current_partitions_select(
         self, source_key: str | None = None, *, source_keys: tuple[str, ...] | None = None,
     ) -> str:
         from .registry import SOURCE_REGISTRY
@@ -637,7 +637,7 @@ class SourceStore:
         rows = self.execute(
             f'''SELECT source_key, partition_key, provisional, partition_start, partition_end,
                 generation, revision, build_id, component_hashes
-                FROM ({self._current_partitions_select(source_keys=tuple(starts))})
+                FROM ({self.current_partitions_select(source_keys=tuple(starts))})
                 WHERE partition_start < %(end)s AND partition_end > %(start)s
                 ORDER BY source_key, partition_start, provisional''',
             {'start': min(starts.values()), 'end': end}, settings,

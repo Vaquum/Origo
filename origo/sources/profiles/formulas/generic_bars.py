@@ -147,6 +147,7 @@ def insert_dollar_partition_rows(
     client.execute(
         f"""
         INSERT INTO {database}.{klines_table}
+        WITH quantilesExact(0.25, 0.5, 0.75)(price) AS quartiles
         SELECT
             min(datetime) AS start_datetime,
             max(datetime) AS end_datetime,
@@ -157,8 +158,8 @@ def insert_dollar_partition_rows(
             argMax(price, {id_column}) AS close,
             avg(price) AS mean,
             stddevPopStable(price) AS std,
-            quantileExact(0.5)(price) AS median,
-            quantileExact(0.75)(price) - quantileExact(0.25)(price) AS iqr,
+            quartiles[2] AS median,
+            quartiles[3] - quartiles[1] AS iqr,
             sumKahan(quantity) AS volume,
             avg(is_buyer_maker) AS maker_ratio,
             count() AS no_of_trades,

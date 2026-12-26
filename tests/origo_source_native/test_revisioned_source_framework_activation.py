@@ -107,6 +107,10 @@ def test_spot_revision_validation_correction_and_lock_failures_preserve_current_
         assert store.execute(
             "SELECT operation, component FROM origo.source_failure_log WHERE event_type='FAILED'"
         ) == [('component', 'dollar')]
+        # A failed projection must not leave a second physical copy of the raw trades.
+        assert store.execute(
+            'SELECT count() FROM origo.binance_spot_trades_raw_revisions'
+        ) == [(len(first_rows),)]
         assert store.rows('raw', store.snapshot()) == first_rows
         monkeypatch.setattr(store, 'execute', execute)
         committed = False

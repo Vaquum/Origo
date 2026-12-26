@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +19,7 @@ from .contracts import (
     BuildContext,
     CanonicalAuditMaintenance,
     CanonicalAuditPolicy,
+    ComponentSpec,
     Partition,
     Revision,
     RevisionedSourceSpec,
@@ -329,8 +332,26 @@ class SourceRuntime:
     ) -> StateRecord:
         database = 'source_build_' + build_id.hex
         context = BuildContext(self.store.client, database, partition, revision, build_id)
-        hashes: list[tuple[str, str]] = []
+        staged: list[tuple[ComponentSpec, int, str]] = []
         components = self.store.components(partition)
+
+        @contextmanager
+        def component_attempt(key: str) -> Iterator[None]:
+            try:
+                yield
+            except Exception as error:
+                self.failures.record(
+                    operation='component',
+                    error_code=failure_code(error),
+                    message=failure_message(error),
+                    scope='PARTITION',
+                    partition=partition.key,
+                    revision=revision.key,
+                    build_id=build_id,
+                    component=key,
+                )
+                raise
+
         self.store.execute(
             f'INSERT INTO {self.store.table("source_build_log")} VALUES',
             [
@@ -355,7 +376,7 @@ class SourceRuntime:
                 self.store.execute(f"""CREATE TABLE {context.table(component.key)} ({columns})
                     ENGINE = MergeTree ORDER BY ({', '.join(component.primary_key)})""")
             for index, component in enumerate(components):
-                try:
+                with component_attempt(component.key):
                     get_dagster_logger('origo.sources').info(
                         'source=%s partition=%s build=%s component=%s phase=started',
                         self.spec.key,
@@ -380,12 +401,27 @@ class SourceRuntime:
                             'COMPONENT_CONTENT_INVALID',
                             'A required component is empty for a non-empty revision.',
                         )
-                    params = {
-                        'date': partition.start.date(),
-                        'partition': partition.key,
-                        'revision': revision.key,
-                        'build': build_id,
-                    }
+                    staged.append((component, count, digest))
+                    get_dagster_logger('origo.sources').info(
+                        'source=%s partition=%s build=%s component=%s phase=validated rows=%s hash=%s',
+                        self.spec.key,
+                        partition.key,
+                        build_id,
+                        component.key,
+                        count,
+                        digest,
+                    )
+
+            # Keep failed projections private. Copy the raw input last so even a
+            # failed projection write cannot strand another full partition.
+            params = {
+                'date': partition.start.date(),
+                'partition': partition.key,
+                'revision': revision.key,
+                'build': build_id,
+            }
+            for component, count, digest in reversed(staged):
+                with component_attempt(component.key):
                     self.store.execute(
                         f"""INSERT INTO {self.store.component_table(component.key)}
                         SELECT %(date)s, %(partition)s, %(revision)s, %(build)s, *
@@ -415,33 +451,9 @@ class SourceRuntime:
                             )
                         ],
                     )
-                    hashes.append((component.key, digest))
-                    get_dagster_logger('origo.sources').info(
-                        'source=%s partition=%s build=%s component=%s phase=validated rows=%s hash=%s',
-                        self.spec.key,
-                        partition.key,
-                        build_id,
-                        component.key,
-                        count,
-                        digest,
-                    )
-                except Exception as error:
-                    self.failures.record(
-                        operation='component',
-                        error_code=failure_code(error),
-                        message=failure_message(error),
-                        scope='PARTITION',
-                        partition=partition.key,
-                        revision=revision.key,
-                        build_id=build_id,
-                        component=component.key,
-                    )
-                    raise
-                # A fat minute spends minutes in Arrow builds and inserts
-                # after its last REST request; each finished component proves
-                # the worker is alive. Dagster runs skip this.
-                self._beat_progress(partition, build_id, component.key)
-            return StateRecord(partition, expected + 1, revision.key, build_id, tuple(hashes))
+                    self._beat_progress(partition, build_id, component.key)
+            hashes = tuple((item.key, digest) for item, _, digest in staged)
+            return StateRecord(partition, expected + 1, revision.key, build_id, hashes)
         finally:
             try:
                 self.store.execute(f'DROP DATABASE {database} SYNC')

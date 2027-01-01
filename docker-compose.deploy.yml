@@ -377,11 +377,12 @@ volumes:
     # the clickhouse-data / dagster-instance volumes have.
     name: tdw-control-plane_parquet
   tdw-arrow:
-    # Compose-managed, same rationale as tdw-parquet: holds the versioned Arrow bar
-    # store, which is fully reproducible from the Parquet mirror (re-materialize the
-    # build_bar_store_arrow asset). Dagster is the sole writer; consumers mount this
-    # volume read-only by the pinned name.
     name: tdw-control-plane_arrow
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /srv/origo/arrow
 
   source-locks:
 
